@@ -62,9 +62,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 errorNotifier.notify(PacketTunnelProviderError.couldNotStartBackend)
                 completionHandler(PacketTunnelProviderError.couldNotStartBackend)
 
+            case .cancelled:
+                wg_log(.info, staticMessage: "Starting tunnel was cancelled")
+                completionHandler(NEVPNError(NEVPNError.connectionFailed))
+
             case .invalidState:
-                // Must never happen
-                fatalError()
+                wg_log(.error, staticMessage: "Starting tunnel failed because the adapter was in an invalid state")
+                completionHandler(NEVPNError(NEVPNError.connectionFailed))
             }
         }
     }

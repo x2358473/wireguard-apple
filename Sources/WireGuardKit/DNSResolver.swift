@@ -10,30 +10,41 @@ extension DNSResolver {
 
     /// Concurrent queue used for DNS resolutions
     private static let resolverQueue = DispatchQueue(label: "DNSResolverQueue", qos: .default, attributes: .concurrent)
+    private static let resolutionTimeout: TimeInterval = 5
 
     static func resolveSync(endpoints: [Endpoint?]) -> [Result<Endpoint, DNSResolutionError>?] {
-        let isAllEndpointsAlreadyResolved = endpoints.allSatisfy { maybeEndpoint -> Bool in
-            return maybeEndpoint?.hasHostAsIPAddress() ?? true
-        }
+        let resultQueue = DispatchQueue(label: "DNSResolverResultQueue")
+        var results = [Result<Endpoint, DNSResolutionError>?](repeating: nil, count: endpoints.count)
+        let group = DispatchGroup()
 
-        if isAllEndpointsAlreadyResolved {
-            return endpoints.map { endpoint in
-                return endpoint.map { .success($0) }
-            }
-        }
-
-        return endpoints.concurrentMap(queue: resolverQueue) { endpoint -> Result<Endpoint, DNSResolutionError>? in
-            guard let endpoint = endpoint else { return nil }
-
+        for (index, maybeEndpoint) in endpoints.enumerated() {
+            guard let endpoint = maybeEndpoint else { continue }
             if endpoint.hasHostAsIPAddress() {
-                return .success(endpoint)
-            } else {
-                return Result { try DNSResolver.resolveSync(endpoint: endpoint) }
+                results[index] = .success(endpoint)
+                continue
+            }
+            group.enter()
+            resolverQueue.async {
+                let result = Result { try DNSResolver.resolveSync(endpoint: endpoint) }
                     .mapError { error -> DNSResolutionError in
                         // swiftlint:disable:next force_cast
                         return error as! DNSResolutionError
                     }
+                resultQueue.sync {
+                    results[index] = result
+                }
+                group.leave()
             }
+        }
+
+        _ = group.wait(timeout: .now() + resolutionTimeout)
+        return resultQueue.sync {
+            var snapshot = results
+            for index in snapshot.indices where snapshot[index] == nil {
+                guard let endpoint = endpoints[index], case .name(let name, _) = endpoint.host else { continue }
+                snapshot[index] = .failure(DNSResolutionError(errorCode: EAI_AGAIN, address: name))
+            }
+            return snapshot
         }
     }
 

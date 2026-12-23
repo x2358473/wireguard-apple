@@ -13,7 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     var manageTunnelsRootVC: ManageTunnelsRootViewController?
     var manageTunnelsWindowObject: NSWindow?
-    var onAppDeactivation: (() -> Void)?
+    private var pendingDockIconHiding: DispatchWorkItem?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // To workaround a possible AppKit bug that causes the main menu to become unresponsive sometimes
@@ -145,45 +145,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
-            self?.setDockIconAndMainMenuVisibility(isVisible: false)
+        pendingDockIconHiding?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.pendingDockIconHiding = nil
+            guard self.manageTunnelsWindowObject?.isVisible != true else { return }
+            self.setDockIconAndMainMenuVisibility(isVisible: false)
         }
+        pendingDockIconHiding = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200), execute: workItem)
         return false
     }
 
-    private func setDockIconAndMainMenuVisibility(isVisible: Bool, completion: (() -> Void)? = nil) {
-        let currentActivationPolicy = NSApp.activationPolicy()
+    private func setDockIconAndMainMenuVisibility(isVisible: Bool) {
         let newActivationPolicy: NSApplication.ActivationPolicy = isVisible ? .regular : .accessory
-        guard currentActivationPolicy != newActivationPolicy else {
-            if newActivationPolicy == .regular {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            completion?()
-            return
-        }
-        if newActivationPolicy == .regular && NSApp.isActive {
-            // To workaround a possible AppKit bug that causes the main menu to become unresponsive,
-            // we should deactivate the app first and then set the activation policy.
-            // NSApp.deactivate() doesn't always deactivate the app, so we instead use
-            // setActivationPolicy(.prohibited).
-            onAppDeactivation = {
-                NSApp.setActivationPolicy(.regular)
-                NSApp.activate(ignoringOtherApps: true)
-                completion?()
-            }
-            NSApp.setActivationPolicy(.prohibited)
-        } else {
+        if NSApp.activationPolicy() != newActivationPolicy {
             NSApp.setActivationPolicy(newActivationPolicy)
-            if newActivationPolicy == .regular {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            completion?()
         }
-    }
-
-    func applicationDidResignActive(_ notification: Notification) {
-        onAppDeactivation?()
-        onAppDeactivation = nil
+        if isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 
@@ -212,19 +193,31 @@ extension AppDelegate: StatusMenuWindowDelegate {
             completion?(nil)
             return
         }
+        pendingDockIconHiding?.cancel()
+        pendingDockIconHiding = nil
         if manageTunnelsWindowObject == nil {
             manageTunnelsRootVC = ManageTunnelsRootViewController(tunnelsManager: tunnelsManager)
             let window = NSWindow(contentViewController: manageTunnelsRootVC!)
             window.title = tr("macWindowTitleManageTunnels")
             window.setContentSize(NSSize(width: 800, height: 480))
             window.setFrameAutosaveName(NSWindow.FrameAutosaveName("ManageTunnelsWindow")) // Auto-save window position and size
+            window.isReleasedWhenClosed = false
+            window.delegate = self
             manageTunnelsWindowObject = window
             tunnelsTracker?.manageTunnelsRootVC = manageTunnelsRootVC
         }
-        setDockIconAndMainMenuVisibility(isVisible: true) { [weak manageTunnelsWindowObject] in
-            manageTunnelsWindowObject?.makeKeyAndOrderFront(self)
-            completion?(manageTunnelsWindowObject)
-        }
+        let window = manageTunnelsWindowObject
+        setDockIconAndMainMenuVisibility(isVisible: true)
+        window?.makeKeyAndOrderFront(self)
+        completion?(window)
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === manageTunnelsWindowObject else { return }
+        manageTunnelsWindowObject = nil
+        manageTunnelsRootVC = nil
     }
 }
 

@@ -24,12 +24,18 @@ public enum WireGuardAdapterError: Error {
 
     /// Failure to start WireGuard backend.
     case startWireGuardBackend(Int32)
+
+    /// Starting was cancelled before the tunnel finished starting.
+    case cancelled
 }
 
 /// Enum representing internal state of the `WireGuardAdapter`
 private enum State {
     /// The tunnel is stopped
     case stopped
+
+    /// The tunnel is starting
+    case starting
 
     /// The tunnel is up and running
     case started(_ handle: Int32, _ settingsGenerator: PacketTunnelSettingsGenerator)
@@ -53,8 +59,12 @@ public class WireGuardAdapter {
     /// Private queue used to synchronize access to `WireGuardAdapter` members.
     private let workQueue = DispatchQueue(label: "WireGuardAdapterWorkQueue")
 
+    /// Separate queue for operations which may block on DNS or NetworkExtension.
+    private let startQueue = DispatchQueue(label: "WireGuardAdapterStartQueue", qos: .default, attributes: .concurrent)
+
     /// Adapter state.
     private var state: State = .stopped
+    private var activeStartAttempt: StartAttempt?
 
     /// Tunnel device file descriptor.
     private var tunnelFileDescriptor: Int32? {
@@ -181,30 +191,56 @@ public class WireGuardAdapter {
                 return
             }
 
-            let networkMonitor = NWPathMonitor()
-            networkMonitor.pathUpdateHandler = { [weak self] path in
-                self?.didReceivePathUpdate(path: path)
-            }
-            networkMonitor.start(queue: self.workQueue)
+            let attempt = StartAttempt()
+            self.activeStartAttempt = attempt
+            self.state = .starting
 
-            do {
-                let settingsGenerator = try self.makeSettingsGenerator(with: tunnelConfiguration)
-                try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
+            self.startQueue.async {
+                do {
+                    let settingsGenerator = try self.makeSettingsGenerator(with: tunnelConfiguration)
+                    try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
-                self.logEndpointResolutionResults(resolutionResults)
+                    let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                    self.logEndpointResolutionResults(resolutionResults)
+                    let handle = try self.startWireGuardBackend(wgConfig: wgConfig)
 
-                self.state = .started(
-                    try self.startWireGuardBackend(wgConfig: wgConfig),
-                    settingsGenerator
-                )
-                self.networkMonitor = networkMonitor
-                completionHandler(nil)
-            } catch let error as WireGuardAdapterError {
-                networkMonitor.cancel()
-                completionHandler(error)
-            } catch {
-                fatalError()
+                    self.workQueue.async {
+                        guard self.activeStartAttempt === attempt, case .starting = self.state else {
+                            wgTurnOff(handle)
+                            completionHandler(.cancelled)
+                            return
+                        }
+                        self.activeStartAttempt = nil
+                        self.state = .started(handle, settingsGenerator)
+                        let networkMonitor = NWPathMonitor()
+                        networkMonitor.pathUpdateHandler = { [weak self] path in
+                            self?.didReceivePathUpdate(path: path)
+                        }
+                        networkMonitor.start(queue: self.workQueue)
+                        self.networkMonitor = networkMonitor
+                        completionHandler(nil)
+                    }
+                } catch let error as WireGuardAdapterError {
+                    self.workQueue.async {
+                        guard self.activeStartAttempt === attempt, case .starting = self.state else {
+                            completionHandler(.cancelled)
+                            return
+                        }
+                        self.activeStartAttempt = nil
+                        self.state = .stopped
+                        completionHandler(error)
+                    }
+                } catch {
+                    self.workQueue.async {
+                        guard self.activeStartAttempt === attempt, case .starting = self.state else {
+                            completionHandler(.cancelled)
+                            return
+                        }
+                        self.activeStartAttempt = nil
+                        self.state = .stopped
+                        completionHandler(.invalidState)
+                    }
+                }
             }
         }
     }
@@ -219,6 +255,14 @@ public class WireGuardAdapter {
 
             case .temporaryShutdown:
                 break
+
+            case .starting:
+                self.activeStartAttempt = nil
+                self.state = .stopped
+                self.networkMonitor?.cancel()
+                self.networkMonitor = nil
+                completionHandler(nil)
+                return
 
             case .stopped:
                 completionHandler(.invalidState)
@@ -240,9 +284,12 @@ public class WireGuardAdapter {
     ///   - completionHandler: completion handler.
     public func update(tunnelConfiguration: TunnelConfiguration, completionHandler: @escaping (WireGuardAdapterError?) -> Void) {
         workQueue.async {
-            if case .stopped = self.state {
+            switch self.state {
+            case .stopped, .starting:
                 completionHandler(.invalidState)
                 return
+            default:
+                break
             }
 
             // Tell the system that the tunnel is going to reconnect using new WireGuard
@@ -272,7 +319,7 @@ public class WireGuardAdapter {
                 case .temporaryShutdown:
                     self.state = .temporaryShutdown(settingsGenerator)
 
-                case .stopped:
+                case .stopped, .starting:
                     fatalError()
                 }
 
@@ -333,7 +380,10 @@ public class WireGuardAdapter {
                 throw WireGuardAdapterError.setNetworkSettings(systemError)
             }
         } else {
-            self.logHandler(.error, "setTunnelNetworkSettings timed out after 5 seconds; proceeding anyway")
+            let message = "setTunnelNetworkSettings timed out after 5 seconds"
+            self.logHandler(.error, message)
+            let timeoutError = NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT), userInfo: [NSLocalizedDescriptionKey: message])
+            throw WireGuardAdapterError.setNetworkSettings(timeoutError)
         }
     }
 
@@ -456,7 +506,7 @@ public class WireGuardAdapter {
                 self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
             }
 
-        case .stopped:
+        case .stopped, .starting:
             // no-op
             break
         }
@@ -465,6 +515,8 @@ public class WireGuardAdapter {
         #endif
     }
 }
+
+private final class StartAttempt {}
 
 /// A enum describing WireGuard log levels defined in `api-apple.go`.
 public enum WireGuardLogLevel: Int32 {

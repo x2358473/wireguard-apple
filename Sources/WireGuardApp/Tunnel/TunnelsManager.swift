@@ -588,6 +588,9 @@ class TunnelContainer: NSObject {
                 }
                 self.activationTimer = activationTimer
                 RunLoop.main.add(activationTimer, forMode: .common)
+            } else {
+                self.activationTimer?.invalidate()
+                self.activationTimer = nil
             }
         }
     }

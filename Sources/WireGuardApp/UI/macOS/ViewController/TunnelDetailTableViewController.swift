@@ -216,6 +216,10 @@ class TunnelDetailTableViewController: NSViewController {
     }
 
     @objc func handleToggleActiveStatusAction() {
+        if tunnel.status == .activating {
+            tunnelsManager.startDeactivation(of: tunnel)
+            return
+        }
         if tunnel.hasOnDemandRules {
             let turnOn = !tunnel.isActivateOnDemandEnabled
             tunnelsManager.setOnDemandEnabled(turnOn, on: tunnel) { error in
@@ -226,7 +230,7 @@ class TunnelDetailTableViewController: NSViewController {
         } else {
             if tunnel.status == .inactive {
                 tunnelsManager.startActivation(of: tunnel)
-            } else if tunnel.status == .active {
+            } else if tunnel.status == .active || tunnel.status == .activating {
                 tunnelsManager.startDeactivation(of: tunnel)
             }
         }
@@ -447,7 +451,7 @@ extension TunnelDetailTableViewController: NSTableViewDelegate {
     func toggleStatusCell() -> NSView {
         let cell: ButtonRow = tableView.dequeueReusableCell()
         cell.buttonTitle = TunnelDetailTableViewController.localizedToggleStatusActionText(for: tunnel)
-        cell.isButtonEnabled = (tunnel.hasOnDemandRules || tunnel.status == .active || tunnel.status == .inactive)
+        cell.isButtonEnabled = (tunnel.hasOnDemandRules || tunnel.status == .active || tunnel.status == .inactive || tunnel.status == .activating)
         cell.buttonToolTip = tr("macToolTipToggleStatus")
         cell.onButtonClicked = { [weak self] in
             self?.handleToggleActiveStatusAction()
@@ -455,7 +459,7 @@ extension TunnelDetailTableViewController: NSTableViewDelegate {
         let changeHandler: (TunnelContainer, Any) -> Void = { [weak cell] tunnel, _ in
             guard let cell = cell else { return }
             cell.buttonTitle = TunnelDetailTableViewController.localizedToggleStatusActionText(for: tunnel)
-            cell.isButtonEnabled = (tunnel.hasOnDemandRules || tunnel.status == .active || tunnel.status == .inactive)
+            cell.isButtonEnabled = (tunnel.hasOnDemandRules || tunnel.status == .active || tunnel.status == .inactive || tunnel.status == .activating)
         }
         cell.statusObservationToken = tunnel.observe(\.status, changeHandler: changeHandler)
         cell.isOnDemandEnabledObservationToken = tunnel.observe(\.isActivateOnDemandEnabled, changeHandler: changeHandler)
@@ -510,6 +514,9 @@ extension TunnelDetailTableViewController: NSTableViewDelegate {
     }
 
     private static func localizedToggleStatusActionText(for tunnel: TunnelContainer) -> String {
+        if tunnel.status == .activating {
+            return tr("actionCancel")
+        }
         if tunnel.hasOnDemandRules {
             let turnOn = !tunnel.isActivateOnDemandEnabled
             if turnOn {
@@ -528,7 +535,7 @@ extension TunnelDetailTableViewController: NSTableViewDelegate {
             case .inactive:
                 return tr("macToggleStatusButtonActivate")
             case .activating:
-                return tr("macToggleStatusButtonActivating")
+                return tr("actionCancel")
             case .active:
                 return tr("macToggleStatusButtonDeactivate")
             case .deactivating:

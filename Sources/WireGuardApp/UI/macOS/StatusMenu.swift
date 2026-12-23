@@ -115,7 +115,9 @@ class StatusMenu: NSMenu {
             }
             networksMenuItem.isHidden = false
         }
-        deactivateMenuItem.isHidden = tunnel.status != .active
+        let isActivating = tunnel.status == .activating
+        deactivateMenuItem.title = isActivating ? tr("actionCancel") : tr("macToggleStatusButtonDeactivate")
+        deactivateMenuItem.isHidden = tunnel.status != .active && !isActivating
     }
 
     func addTunnelManagementItems() {

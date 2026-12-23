@@ -1,0 +1,75 @@
+name: Build macOS arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - macos15-arm64-fix
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS 15 arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show runner and toolchain
+        run: |
+          uname -a
+          uname -m
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+
+      - name: Generate local signing configuration
+        run: |
+          cat > Sources/WireGuardApp/Config/Developer.xcconfig <<'EOF'
+          DEVELOPMENT_TEAM = LOCALTEAM
+          APP_ID_IOS = com.x2358473.wireguard.ios
+          APP_ID_MACOS = com.x2358473.wireguard
+          EOF
+
+      - name: Inspect Xcode project
+        run: |
+          xcodebuild -list -project WireGuard.xcodeproj
+          go version
+
+      - name: Build arm64 app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project WireGuard.xcodeproj \
+            -target WireGuardmacOS \
+            -configuration Release \
+            -sdk macosx \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Locate product
+        if: always()
+        run: |
+          find . "$HOME/Library/Developer/Xcode/DerivedData" -maxdepth 6 -name 'WireGuard.app' -print 2>/dev/null | head -20
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+
