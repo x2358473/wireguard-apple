@@ -11,8 +11,15 @@ permissions:
 
 jobs:
   build:
-    name: macOS 15 host, arm64 target
-    runs-on: macos-15-intel
+    name: macOS arm64 (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-15-intel
+          - macos-26
+          - macos-15
     timeout-minutes: 60
 
     steps:
@@ -138,7 +145,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-log
+          name: build-logs-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/xcodebuild.log
             ${{ runner.temp }}/package.log
@@ -147,7 +154,7 @@ jobs:
       - name: Upload arm64 app
         uses: actions/upload-artifact@v4
         with:
-          name: WireGuard-arm64-adhoc
+          name: WireGuard-arm64-adhoc-${{ matrix.runner }}
           path: |
             dist/WireGuard-1.0.16-arm64-adhoc.zip
             dist/SHA256SUMS.txt
