@@ -11,15 +11,8 @@ permissions:
 
 jobs:
   build:
-    name: macOS arm64 (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - macos-15-intel
-          - macos-26
-          - macos-15
+    name: macOS 15 Intel host, arm64 target
+    runs-on: macos-15-intel
     timeout-minutes: 60
 
     steps:
@@ -131,30 +124,28 @@ jobs:
           ZIP="$GITHUB_WORKSPACE/dist/WireGuard-1.0.16-arm64-adhoc.zip"
           ditto -c -k --keepParent "$APP" "$ZIP"
           shasum -a 256 "$ZIP" > "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
-          {
-            echo "WireGuard macOS arm64 (ad-hoc signed test build)"
-            echo "Commit: $(git rev-parse HEAD)"
-            echo "Runner macOS: $(sw_vers -productVersion)"
-            echo "Xcode: $(xcodebuild -version | head -n 1)"
-            echo "Minimum macOS: 12.0"
-            echo "Signature: ad-hoc, not Developer ID/notarized"
-          } > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt
+          printf '%s\n' \
+            'WireGuard macOS arm64 (ad-hoc signed test build)' \
+            'Minimum macOS: 12.0' \
+            'Signature: ad-hoc, not Developer ID/notarized' \
+            > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt
           cat "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
 
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-${{ matrix.runner }}
+          name: build-logs
           path: |
             ${{ runner.temp }}/xcodebuild.log
             ${{ runner.temp }}/package.log
           if-no-files-found: ignore
 
       - name: Upload arm64 app
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: WireGuard-arm64-adhoc-${{ matrix.runner }}
+          name: WireGuard-arm64-adhoc
           path: |
             dist/WireGuard-1.0.16-arm64-adhoc.zip
             dist/SHA256SUMS.txt
