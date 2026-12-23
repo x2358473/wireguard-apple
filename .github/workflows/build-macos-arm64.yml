@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   build:
-    name: macOS arm64
-    runs-on: macos-26
+    name: macOS 15 host, arm64 target
+    runs-on: macos-15-intel
     timeout-minutes: 60
 
     steps:
