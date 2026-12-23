@@ -128,7 +128,7 @@ jobs:
             echo "WireGuard macOS arm64 (ad-hoc signed test build)"
             echo "Commit: $(git rev-parse HEAD)"
             echo "Runner macOS: $(sw_vers -productVersion)"
-            echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "Xcode: $(xcodebuild -version | head -n 1)"
             echo "Minimum macOS: 12.0"
             echo "Signature: ad-hoc, not Developer ID/notarized"
           } > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt
