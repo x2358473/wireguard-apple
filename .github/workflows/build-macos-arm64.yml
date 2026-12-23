@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   build:
-    name: macOS 15 arm64
-    runs-on: macos-15
+    name: macOS arm64
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
@@ -72,4 +72,3 @@ jobs:
           name: xcodebuild-log
           path: ${{ runner.temp }}/xcodebuild.log
           if-no-files-found: ignore
-
