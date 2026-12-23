@@ -124,11 +124,6 @@ jobs:
           ZIP="$GITHUB_WORKSPACE/dist/WireGuard-1.0.16-arm64-adhoc.zip"
           ditto -c -k --keepParent "$APP" "$ZIP"
           shasum -a 256 "$ZIP" > "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
-          printf '%s\n' \
-            'WireGuard macOS arm64 (ad-hoc signed test build)' \
-            'Minimum macOS: 12.0' \
-            'Signature: ad-hoc, not Developer ID/notarized' \
-            > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt
           cat "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
 
       - name: Upload build log
@@ -149,5 +144,4 @@ jobs:
           path: |
             dist/WireGuard-1.0.16-arm64-adhoc.zip
             dist/SHA256SUMS.txt
-            dist/BUILD_INFO.txt
           if-no-files-found: error
