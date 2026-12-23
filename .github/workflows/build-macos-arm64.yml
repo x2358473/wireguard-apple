@@ -60,10 +60,78 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
 
-      - name: Locate product
-        if: always()
+      - name: Ad-hoc sign and package
         run: |
-          find . "$HOME/Library/Developer/Xcode/DerivedData" -maxdepth 6 -name 'WireGuard.app' -print 2>/dev/null | head -20
+          set -euo pipefail
+          APP="$GITHUB_WORKSPACE/build/Release/WireGuard.app"
+          EXTENSION="$APP/Contents/PlugIns/WireGuardNetworkExtension.appex"
+          HELPER="$APP/Contents/Library/LoginItems/WireGuardLoginItemHelper.app"
+          GROUP="LOCALTEAM.group.com.x2358473.wireguard"
+
+          cat > "$RUNNER_TEMP/app.entitlements" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.app-sandbox</key><true/>
+            <key>com.apple.security.application-groups</key><array><string>${GROUP}</string></array>
+            <key>com.apple.security.files.user-selected.read-write</key><true/>
+          </dict>
+          </plist>
+          EOF
+          cat > "$RUNNER_TEMP/extension.entitlements" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.developer.networking.networkextension</key><array><string>packet-tunnel-provider</string></array>
+            <key>com.apple.security.app-sandbox</key><true/>
+            <key>com.apple.security.application-groups</key><array><string>${GROUP}</string></array>
+            <key>com.apple.security.network.client</key><true/>
+            <key>com.apple.security.network.server</key><true/>
+          </dict>
+          </plist>
+          EOF
+          cat > "$RUNNER_TEMP/helper.entitlements" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.app-sandbox</key><true/>
+            <key>com.apple.security.application-groups</key><array><string>${GROUP}</string></array>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --options runtime --timestamp=none --sign - \
+            --entitlements "$RUNNER_TEMP/helper.entitlements" "$HELPER"
+          codesign --force --options runtime --timestamp=none --sign - \
+            --entitlements "$RUNNER_TEMP/extension.entitlements" "$EXTENSION"
+          codesign --force --options runtime --timestamp=none --sign - \
+            --entitlements "$RUNNER_TEMP/app.entitlements" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          echo "Architectures:"
+          lipo -archs "$APP/Contents/MacOS/WireGuard"
+          lipo -archs "$EXTENSION/Contents/MacOS/WireGuardNetworkExtension"
+          lipo -archs "$HELPER/Contents/MacOS/WireGuardLoginItemHelper"
+          lipo -archs "$APP/Contents/MacOS/WireGuard" | grep -qx arm64
+          lipo -archs "$EXTENSION/Contents/MacOS/WireGuardNetworkExtension" | grep -qx arm64
+          lipo -archs "$HELPER/Contents/MacOS/WireGuardLoginItemHelper" | grep -qx arm64
+
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          ZIP="$GITHUB_WORKSPACE/dist/WireGuard-1.0.16-arm64-adhoc.zip"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          shasum -a 256 "$ZIP" > "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
+          {
+            echo "WireGuard macOS arm64 (ad-hoc signed test build)"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo "Runner macOS: $(sw_vers -productVersion)"
+            echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "Minimum macOS: 12.0"
+            echo "Signature: ad-hoc, not Developer ID/notarized"
+          } > "$GITHUB_WORKSPACE/dist/BUILD_INFO.txt
+          cat "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt"
 
       - name: Upload build log
         if: always()
@@ -72,3 +140,13 @@ jobs:
           name: xcodebuild-log
           path: ${{ runner.temp }}/xcodebuild.log
           if-no-files-found: ignore
+
+      - name: Upload arm64 app
+        uses: actions/upload-artifact@v4
+        with:
+          name: WireGuard-arm64-adhoc
+          path: |
+            dist/WireGuard-1.0.16-arm64-adhoc.zip
+            dist/SHA256SUMS.txt
+            dist/BUILD_INFO.txt
+          if-no-files-found: error
